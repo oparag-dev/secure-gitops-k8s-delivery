@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { Task, CreateTaskInput, Status } from '../types/task';
 import { taskApi } from '../services/api';
@@ -14,7 +13,6 @@ export function Dashboard() {
   const [showForm, setShowForm] = useState(false);
   const [initialStatus, setInitialStatus] = useState<Status>('todo');
   const { user, logout, token } = useAuth();
-  const navigate = useNavigate();
 
   const loadTasks = async () => {
     try {
@@ -72,7 +70,7 @@ export function Dashboard() {
 
   const handleLogout = () => {
     logout();
-    navigate('/');
+    window.location.replace('/');
   };
 
   const todoTasks = tasks.filter((task) => task.status === 'todo');
