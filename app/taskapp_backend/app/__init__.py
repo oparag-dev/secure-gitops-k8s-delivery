@@ -20,10 +20,10 @@ def create_app():
     if db_host and db_user and db_name and db_password:
         encoded_password = quote_plus(db_password)
         database_uri = (
-            f"postgresql://{db_user}:{encoded_password}@{db_host}:{db_port}/{db_name}?sslmode={db_ssl_mode}"
+            f"postgresql+psycopg2://{db_user}:{encoded_password}@{db_host}:{db_port}/{db_name}?sslmode={db_ssl_mode}"
         )
     else:
-        database_uri = 'postgresql://taskapp_user:taskapp_password@localhost:5432/taskapp'
+        database_uri = 'postgresql+psycopg2://taskapp_user:taskapp_password@localhost:5432/taskapp'
 
     app.config['SQLALCHEMY_DATABASE_URI'] = database_uri
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
