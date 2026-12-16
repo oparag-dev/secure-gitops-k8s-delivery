@@ -99,17 +99,16 @@ jobs:
           directory: .
           framework: terraform,kubernetes,helm
           quiet: true
-          soft_fail: true
+          soft_fail: false
 
       - name: Scan repo config with Trivy
-        continue-on-error: true
         uses: aquasecurity/trivy-action@v0.33.1
         with:
           scan-type: fs
           scan-ref: .
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          exit-code: "0"
+          exit-code: "1"
 
   build-scan-push:
     name: Build Scan And Push Images
@@ -134,13 +133,12 @@ jobs:
         run: docker build -t "$BACKEND_IMAGE:$IMAGE_TAG" -f app/taskapp_backend/Dockerfile app/taskapp_backend
 
       - name: Scan backend image with Trivy
-        continue-on-error: true
         uses: aquasecurity/trivy-action@v0.33.1
         with:
           image-ref: ${{ env.BACKEND_IMAGE }}:${{ env.IMAGE_TAG }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          exit-code: "0"
+          exit-code: "1"
 
       - name: Push backend image
         run: docker push "$BACKEND_IMAGE:$IMAGE_TAG"
@@ -149,13 +147,12 @@ jobs:
         run: docker build -t "$FRONTEND_IMAGE:$IMAGE_TAG" -f app/taskapp_frontend/Dockerfile app/taskapp_frontend
 
       - name: Scan frontend image with Trivy
-        continue-on-error: true
         uses: aquasecurity/trivy-action@v0.33.1
         with:
           image-ref: ${{ env.FRONTEND_IMAGE }}:${{ env.IMAGE_TAG }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
-          exit-code: "0"
+          exit-code: "1"
 
       - name: Push frontend image
         run: docker push "$FRONTEND_IMAGE:$IMAGE_TAG"
