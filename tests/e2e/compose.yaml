@@ -1,0 +1,54 @@
+# Run from the repository root with docker compose -f tests/e2e/compose.yaml up --build --wait
+services:
+  db:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: taskapp_test
+      POSTGRES_USER: taskapp
+      POSTGRES_PASSWORD: ${TEST_DB_PASSWORD:?Set a disposable TEST_DB_PASSWORD}
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "taskapp", "-d", "taskapp_test", "-h", "127.0.0.1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  taskapp-backend:
+    build: ../../app/taskapp_backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_HOST: db
+      DATABASE_PORT: "5432"
+      DATABASE_USER: taskapp
+      DATABASE_NAME: taskapp_test
+      DATABASE_PASSWORD: ${TEST_DB_PASSWORD:?Set a disposable TEST_DB_PASSWORD}
+      DATABASE_SSL_MODE: disable
+      SECRET_KEY: ${TEST_SECRET_KEY:?Set a disposable TEST_SECRET_KEY}
+    # Only the isolated, empty test database receives this schema.
+    command:
+      - sh
+      - -ec
+      - |
+        python -c 'from run import app; from app import db; ctx = app.app_context(); ctx.push(); db.create_all()'
+        exec gunicorn --bind 0.0.0.0:5000 run:app
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/health', timeout=2)"]
+      interval: 3s
+      timeout: 4s
+      retries: 30
+
+  frontend:
+    build: ../../app/taskapp_frontend
+    depends_on:
+      taskapp-backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:18080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health"]
+      interval: 3s
+      timeout: 4s
+      retries: 30
