@@ -150,12 +150,31 @@ jobs:
       - name: SAST - Semgrep
         if: ${{ !cancelled() }}
         run: pipx run semgrep scan --config p/default --severity ERROR --error --metrics=off app/
+      - name: Set up Terraform for offline configuration validation
+        if: ${{ !cancelled() }}
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.12.2'
+      - name: Validate both Terraform roots without AWS credentials
+        if: ${{ !cancelled() }}
+        run: |
+          for root in terraform/bootstrap/backend terraform/root; do
+            terraform -chdir="$root" init -backend=false -input=false
+            terraform -chdir="$root" validate
+          done
+      - name: Lint and render the TaskApp chart
+        if: ${{ !cancelled() }}
+        run: |
+          helm lint helm/taskapp --namespace taskapp
+          helm template taskapp helm/taskapp --namespace taskapp > "$RUNNER_TEMP/taskapp.yaml"
       - name: Checkov - Terraform, Kubernetes and Helm
         if: ${{ !cancelled() }}
         uses: bridgecrewio/checkov-action@v12
         with:
           directory: .
           framework: terraform,kubernetes,helm
+          # Two negative admission tests and one archived render. Scan all deployable files.
+          skip_path: '(^|/)(kyverno/tests/(bad-deployment-latest|test-bad-pod)|docs/evidence/helm/taskapp-rendered)\.yaml$'
           quiet: true
           soft_fail: false
       - name: Trivy filesystem scan
@@ -170,6 +189,9 @@ jobs:
 
   build-scan-push:
     name: Build, scan, generate SBOMs and test containers
+    outputs:
+      backend_digest: ${{ steps.publish.outputs.backend_digest }}
+      frontend_digest: ${{ steps.publish.outputs.frontend_digest }}
     needs: [validate, functional, security]
     if: ${{ !cancelled() && needs.validate.result == 'success' }}
     runs-on: ubuntu-latest
@@ -254,10 +276,19 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Publish both verified images
+        id: publish
         if: ${{ success() && needs.functional.result == 'success' && needs.security.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           docker push "$BACKEND_IMAGE:$IMAGE_TAG"
           docker push "$FRONTEND_IMAGE:$IMAGE_TAG"
+          for service in backend frontend; do
+            var="${service^^}_IMAGE"
+            image="${!var}"
+            digest=$(docker image inspect "$image:$IMAGE_TAG" --format '{{json .RepoDigests}}' |
+              jq -er --arg prefix "$image@" '[.[] | select(startswith($prefix)) | split("@")[1]] | unique | if length == 1 then .[0] else error("Missing or ambiguous push digest") end')
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            echo "${service}_digest=$digest" >> "$GITHUB_OUTPUT"
+          done
 
   update-helm-tags:
     name: Update Helm Image Tags For GitOps
@@ -273,46 +304,29 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Set image tag
-        run: echo "IMAGE_TAG=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
-
-      - name: Update Helm values image tags
+      - name: Pin Helm images to the pushed digests
+        env:
+          BACKEND_DIGEST: ${{ needs.build-scan-push.outputs.backend_digest }}
+          FRONTEND_DIGEST: ${{ needs.build-scan-push.outputs.frontend_digest }}
         run: |
-          python3 - <<'PY'
+          python3 - <<'PYTHON'
+          import os, re
           from pathlib import Path
 
-          tag = "${{ env.IMAGE_TAG }}"
           path = Path("helm/taskapp/values.yaml")
-
-          lines = path.read_text().splitlines()
-          output = []
-
-          current_section = None
-          in_image_block = False
-
-          for line in lines:
-              stripped = line.strip()
-              indent = len(line) - len(line.lstrip())
-
-              if indent == 0 and stripped in ("backend:", "frontend:"):
-                  current_section = stripped.replace(":", "")
-                  in_image_block = False
-              elif indent == 0 and stripped.endswith(":"):
-                  current_section = None
-                  in_image_block = False
-
-              if current_section in ("backend", "frontend") and indent == 2 and stripped == "image:":
-                  in_image_block = True
-              elif in_image_block and indent <= 2 and stripped != "image:":
-                  in_image_block = False
-
-              if current_section in ("backend", "frontend") and in_image_block and stripped.startswith("tag:"):
-                  line = line[:indent] + f'tag: "{tag}"'
-
-              output.append(line)
-
-          path.write_text("\n".join(output) + "\n")
-          PY
+          content = path.read_text()
+          for service in ("backend", "frontend"):
+              digest = os.environ[service.upper() + "_DIGEST"]
+              if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+                  raise ValueError(f"Invalid digest for {service}")
+              block = rf"(?m)(^{service}:\n(?:^  .*\n)*?^  image:\n(?:^    .*\n)*?)"
+              for key, value in [("tag", os.environ["GITHUB_SHA"][:7]), ("digest", digest)]:
+                  content, count = re.subn(block + rf"^    {key}: .*$", rf'\g<1>    {key}: "{value}"', content)
+                  if count != 1:
+                      raise ValueError(f"Expected one {service} image {key}")
+          path.write_text(content)
+          PYTHON
+          helm lint helm/taskapp --namespace taskapp
 
       - name: Commit updated Helm image tags
         run: |
