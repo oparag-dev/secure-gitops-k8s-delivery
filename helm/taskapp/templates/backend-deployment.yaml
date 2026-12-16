@@ -1,6 +1,7 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  namespace: {{ ternary "taskapp" .Release.Namespace (eq .Release.Namespace "default") | quote }}
   name: {{ .Values.backend.name }}
   labels:
     app.kubernetes.io/name: {{ .Values.backend.name }}
@@ -33,7 +34,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: backend
-          image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
+          image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}@{{ .Values.backend.image.digest }}"
           imagePullPolicy: {{ .Values.backend.image.pullPolicy }}
           env:
             - name: DATABASE_HOST
@@ -42,21 +43,14 @@ spec:
               value: {{ .Values.backend.env.databasePort | quote }}
             - name: DATABASE_NAME
               value: {{ .Values.backend.env.databaseName | quote }}
-            - name: DATABASE_USER
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.backend.env.secretName }}
-                  key: DATABASE_USER
-            - name: DATABASE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.backend.env.secretName }}
-                  key: DATABASE_PASSWORD
-            - name: SECRET_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.backend.env.secretName }}
-                  key: SECRET_KEY
+            - name: TASKAPP_SECRET_DIR
+              value: /run/secrets/taskapp
+          volumeMounts:
+            - name: secrets
+              mountPath: /run/secrets/taskapp
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
           ports:
             - name: http
               containerPort: {{ .Values.backend.service.port }}
@@ -75,7 +69,35 @@ spec:
           resources:
 {{ toYaml .Values.backend.resources | indent 12 }}
           securityContext:
+            readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
             capabilities:
               drop:
                 - ALL
+      volumes:
+        - name: secrets
+          secret:
+            secretName: {{ .Values.backend.env.secretName }}
+            defaultMode: 0440
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  namespace: {{ ternary "taskapp" .Release.Namespace (eq .Release.Namespace "default") | quote }}
+  name: {{ .Values.backend.name }}-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Values.backend.name }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .Values.frontend.name }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.backend.service.port }}
