@@ -1,20 +1,27 @@
-FROM python:3.11-slim
+FROM python:3.11-slim-trixie
 
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PORT=5000
 
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir -r requirements.txt \
-    && addgroup --system app \
-    && adduser --system --ingroup app app
+# Install Debian security updates before dropping privileges.
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin app
+
+COPY requirements-runtime.txt ./
+RUN python -m pip install --no-cache-dir --upgrade pip \
+    && python -m pip install --no-cache-dir --only-binary=:all: -r requirements-runtime.txt \
+    && python -m pip uninstall -y setuptools wheel \
+    && python -m pip check
 
 COPY . .
 
-USER app
-
+USER 10001:10001
 EXPOSE 5000
 
-CMD ["python", "run.py"]
+CMD ["gunicorn", "run:app"]
