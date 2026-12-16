@@ -17,7 +17,10 @@ COPY requirements-runtime.txt ./
 RUN python -m pip install --no-cache-dir --upgrade pip \
     && python -m pip install --no-cache-dir --only-binary=:all: -r requirements-runtime.txt \
     && python -m pip uninstall -y setuptools wheel \
-    && python -m pip check
+    && python -m pip check \
+    && python -m pip uninstall -y pip \
+    && rm -rf /usr/local/lib/python3.11/ensurepip \
+    && python -c "import flask, gunicorn, psycopg2, sqlalchemy"
 
 COPY . .
 
