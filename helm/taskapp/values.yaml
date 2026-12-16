@@ -12,7 +12,8 @@ backend:
   image:
     repository: oparag/taskapp-backend
     tag: "8087459"
-    pullPolicy: IfNotPresent
+    digest: "sha256:ffd60cec7f1a9202ee4ac54403947990de5d38a6d9c0cb4c4aadb8dd8548ad14"
+    pullPolicy: Always
   env:
     databaseHost: taskapp-postgres.crammy6g8qwh.eu-west-3.rds.amazonaws.com
     databasePort: "5432"
@@ -37,12 +38,14 @@ backend:
     path: /metrics
 
 frontend:
+  containerPort: 8080
   name: taskapp-frontend
   replicaCount: 1
   image:
     repository: oparag/taskapp-frontend
     tag: "8087459"
-    pullPolicy: IfNotPresent
+    digest: "sha256:c2a915b92e8bc838f00365a492c98a787543d16f43b4c3976a9eae296635a6c2"
+    pullPolicy: Always
   service:
     type: LoadBalancer
     port: 80
